@@ -200,27 +200,90 @@ Top-K is a tradeoff:
 
 Top-K retrieval can select the closest vectors without ensuring that every selected chunk supports the answer.
 
-## 16. Indexing Phase
+## 16. Phase 1: Indexing
 
-The indexing phase prepares the PDF for retrieval and is handled by index.py.
+The indexing phase prepares the PDF before questions are asked. It is run when the PDF is added or replaced and does not need to be repeated for every question.
 
-The indexing process is:
+Once the PDF has been indexed, a single document can support many questions. Indexing is an offline preparation step that creates the searchable document representation used by the application.
 
-1. Read the PDF.
-2. Extract text and page numbers.
-3. Divide each page into overlapping chunks.
-4. Create an embedding for every chunk.
-5. Open or create a persistent ChromaDB collection.
-6. Remove old chunk IDs from the collection.
-7. Save the new text, embeddings and page metadata.
+The five main indexing steps are:
 
-The old chunks are removed before new chunks are saved. This prevents text from an earlier PDF from remaining in the database when a new PDF replaces it.
+### 1. Load the PDF
 
-Indexing should be run once after setup and again after changing handbook.pdf.
+The application opens handbook.pdf using PyPDF. The PDF reader provides access to the individual pages.
 
-Indexing does not train or update Qwen3 or EmbeddingGemma. It only prepares data for retrieval.
+Loading is also the first point at which a PDF-specific filename or path can become a problem. The PDF must exist in the project location and be readable before indexing can continue.
 
-## 17. Text and Metadata in ChromaDB
+### 2. Extract text
+
+The application reads the text from each page and keeps the corresponding page number. Keeping the page number is important because it becomes citation metadata in the final answer.
+
+If a page contains no readable text, an image-only page may need OCR before it can be indexed.
+
+### 3. Create chunks
+
+The text from each page is divided into overlapping pieces. This project uses chunks of 280 characters with 50-character overlap.
+
+The same page can produce several chunks. The overlap helps a passage remain understandable when a sentence or phrase crosses a chunk boundary.
+
+### 4. Create embeddings
+
+EmbeddingGemma converts each chunk into a numerical vector. Similar text generally receives embeddings that are close to one another.
+
+The embedding represents the meaning of the chunk; it is separate from the original readable text.
+
+### 5. Save in ChromaDB
+
+ChromaDB stores the complete indexed record. Each record contains:
+
+- A unique chunk ID.
+- The original chunk text.
+- The chunk embedding.
+- The source page number.
+
+Before new chunks are saved, old chunk IDs are removed. This is important when handbook.pdf is replaced, because it prevents the database from mixing text from different PDF versions.
+
+After indexing, the application is ready to answer questions without repeating PDF loading, text extraction, chunk creation and embedding generation.
+
+## 17. Phase 2: Answering a Question
+
+The answering phase begins for each new question. It uses the saved index to retrieve relevant PDF passages and then sends those passages to the language model.
+
+The five main answering steps are:
+
+### 1. Ask a question
+
+The user enters a natural-language question. For example, the question might be: Can five friends work on one project?
+
+The question should describe the information that the user wants. The application does not need to see every PDF page to begin searching.
+
+### 2. Embed the question
+
+The application sends the question to the same EmbeddingGemma model used during indexing. This creates a question vector in the same embedding representation as the PDF chunks.
+
+Using a different embedding model or an incompatible representation would make the similarity comparison unreliable.
+
+### 3. Retrieve passages
+
+ChromaDB compares the question embedding with the stored chunk embeddings. It returns the closest matches, which the application limits to the top three passages by default.
+
+The retrieved passages include their original text and page metadata. Retrieval does not by itself generate an answer. It identifies likely source evidence.
+
+### 4. Build the prompt
+
+The application combines the model instructions, retrieved PDF passages and the user's question into one prompt.
+
+The instructions tell the model to use only the retrieved PDF text, keep the answer short and include a page citation. The retrieved passages act as context, while the question tells the model what to extract or explain.
+
+### 5. Generate the answer
+
+Qwen3 reads the prompt and generates a response using the retrieved context. The application displays the answer to the user.
+
+For example, if the retrieved passage from page 3 states the team limit, the answer should state the team limit and cite page 3. The answer must not add unsupported details.
+
+Finally, the user should verify the generated response against the cited page. A retrieval match may be close by meaning but still not contain the complete answer.
+
+## 18. Text and Metadata in ChromaDB
 
 Each stored chunk includes both the original document text and its embedding.
 
