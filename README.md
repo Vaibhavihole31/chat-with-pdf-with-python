@@ -1,565 +1,235 @@
-# Chat With Your PDF — Build Your First AI Application Using RAG
+# Chat With Your PDF: Complete RAG Topic Notes
 
-**Road To Code · Workshop project by Vaibhavi Hole**
+## 1. Introduction to the Project
 
-This beginner-friendly project creates a local AI chatbot that answers questions from a PDF. It uses:
+This project creates a chatbot that answers questions from a PDF. The chatbot does not read the complete PDF for every question. Instead, it prepares the document first, searches for the most relevant sections, and sends those sections to a language model along with the user's question.
 
-- **PyPDF** to extract text and page numbers
-- **EmbeddingGemma** to convert text and questions into vectors
-- **ChromaDB** to store and search document chunks
-- **Qwen3 1.7B** to generate final answers
-- **Ollama** to run both models locally
+The project uses several technologies:
 
-No paid API is required. After the packages and models are downloaded, indexing and chat can run locally.
+- PyPDF reads the PDF and extracts text.
+- Ollama runs the embedding and language models locally.
+- EmbeddingGemma converts text into numerical vectors.
+- ChromaDB stores and searches the vectors.
+- Qwen3 1.7B generates the final answer.
 
-## Table of contents
+The application should search only the supplied PDF, cite a page number when evidence exists, and clearly indicate that an answer could not be found when the PDF does not contain the required information.
 
-- [Project structure](#project-structure)
-- [What you will build](#what-you-will-build)
-- [Key concepts](#key-concepts)
-- [System architecture](#system-architecture)
-- [Setup](#setup)
-- [Run the application](#run-the-application)
-- [How the code works](#how-the-code-works)
-- [Practice questions](#practice-questions)
-- [Testing and assignment](#testing-and-assignment)
-- [Troubleshooting](#troubleshooting)
-- [Module lecture notes](#module-lecture-notes)
-- [Further reading](#further-reading)
+## 2. How Large Language Models Work
 
-## Project structure
+A Large Language Model, or LLM, is a program trained on large amounts of text to recognize language patterns and generate useful responses. An LLM can answer questions, summarize text, translate language and generate code.
 
-```text
-rtc-chat-with-pdf/
-├── index.py          # Reads handbook.pdf and builds the vector database
-├── chat.py           # Searches the database and generates answers
-├── handbook.pdf      # Source PDF used by the application
-├── requirements.txt  # Exact Python package versions
-├── README.md         # Project setup and complete documentation
-├── MODULE_NOTES.md   # Detailed workshop lecture and theory notes
-└── vector_db/        # Persistent local ChromaDB storage
-```
+An LLM does not automatically know the contents of a private PDF or a document supplied after the model was trained. For example, a model may not know the attendance percentage in the workshop handbook until that information is provided in the conversation.
 
-The application uses two Python files:
+This means that the model alone is not enough for reliable document question answering. Relevant information must be retrieved from the document and supplied to the model as context.
 
-| File | Responsibility | When to run |
-| --- | --- | --- |
-| `index.py` | Load the PDF, split text, create embeddings and populate ChromaDB | Once after setup and again after changing the PDF |
-| `chat.py` | Embed questions, retrieve relevant chunks and generate answers | Every time you want to start the chat |
+## 3. Hallucination
 
-## What you will build
+A hallucination occurs when an AI model produces an answer that sounds confident but is incorrect or unsupported by available evidence.
 
-The final application accepts a natural-language question in the terminal and answers it using the content of `handbook.pdf`.
+For example, if a PDF states that minimum attendance is 78 percent, a model that answers 75 percent is hallucinating. The model may produce a plausible number even though the number is not in the source.
 
-```text
-Ask your PDF (type 'exit' to quit): Which database stores the book records?
-MongoDB stores the book records. [Page 10]
+Hallucinations cannot be completely prevented, but a retrieval-based application can reduce them by providing source text and instructing the model to answer only from that text.
 
-Ask your PDF (type 'exit' to quit): exit
-```
+The final answer should still be checked against the source because retrieval and generation can both contain errors.
 
-The application should:
+## 4. Context and Context Window
 
-- Search only the supplied PDF
-- Cite the page when supporting evidence exists
-- Say that it cannot find the answer when evidence is unavailable
-- Use local models through Ollama
-- Preserve the indexed data for repeated questions
+Context is additional information supplied to a model with a question. In this project, the context contains the PDF passages retrieved by ChromaDB.
 
-## Key concepts
+A context window is the maximum amount of text and generated output that a model can process in one request. It is limited by the model's capacity.
 
-### Large Language Model
+Sending an entire PDF to the model for every question would be inefficient and may exceed the context window. The application therefore divides the PDF into chunks and retrieves only the most relevant chunks for a particular question.
 
-A **Large Language Model (LLM)** is trained on large amounts of text and generates human-like language. It can answer questions, summarize information, write code and translate text.
+## 5. Retrieval-Augmented Generation
 
-The project uses:
+Retrieval-Augmented Generation, commonly called RAG, combines external document retrieval with language-model generation.
 
-- `embeddinggemma` for text embeddings
-- `qwen3:1.7b` for answer generation
-
-The LLM is not being trained or fine-tuned by this project.
-
-### Ollama
-
-**Ollama** downloads and runs AI models on a local computer. Ollama is not itself a language model. It is the local runtime used to execute models.
-
-The Python package communicates with the Ollama application through the local Ollama server.
-
-### Hallucination
-
-A **hallucination** occurs when an AI model generates incorrect or unsupported information that sounds plausible.
-
-Example:
-
-| Question | Unsupported answer | PDF fact |
-| --- | --- | --- |
-| What is the minimum attendance? | 75% | 78% |
-
-RAG reduces unsupported answers by supplying relevant document evidence before response generation.
-
-### Context and context window
-
-**Context** is additional information supplied to a model. A **context window** is the maximum amount of text and generated output a model can process in one interaction.
-
-Instead of sending an entire PDF, this application retrieves only the most relevant chunks and includes those in the prompt.
-
-### Retrieval-Augmented Generation
-
-**Retrieval-Augmented Generation (RAG)** combines external document retrieval with language-model generation.
-
-| RAG stage | Meaning | Project implementation |
-| --- | --- | --- |
-| Retrieval | Find relevant information | ChromaDB semantic search |
-| Augmentation | Add evidence to the prompt | Retrieved text and page metadata |
-| Generation | Produce the final response | Qwen3 through Ollama |
-
-RAG does not change the model's learned weights. It supplies external information during a request.
-
-### Chunking
-
-**Chunking** divides a large document into smaller pieces of text called chunks.
-
-The code uses:
-
-| Setting | Value | Meaning |
-| --- | --- | --- |
-| Chunk size | 280 characters | Maximum text in a chunk |
-| Overlap | 50 characters | Text repeated between consecutive chunks |
-| Step size | 230 characters | Distance between the start positions of chunks |
-
-Chunk overlap helps preserve context when a sentence or phrase is split across a boundary.
-
-### Vectors and dimensions
-
-A **vector** is an ordered list of numbers:
-
-```python
-vector = [0.12, 0.45, 0.78, 0.91]
-```
-
-The number of values is the vector's **dimension**. For example, a four-value vector has four dimensions.
-
-### Embeddings
-
-An **embedding** is a numerical vector representation of data that captures meaning. An **embedding model** converts text into this numerical representation.
-
-```text
-"I love programming"  ->  [0.8, 0.6, 0.2]
-"I enjoy coding"      ->  [0.79, 0.62, 0.21]
-"I love mangoes"      ->  [0.1, 0.3, 0.9]
-```
-
-The numbers above are simplified examples. Similar meanings usually have nearby vectors, while unrelated meanings are farther apart.
-
-Both the PDF chunks and user questions must use the same embedding model so their vectors can be compared.
-
-### Vector database
-
-A **vector database** stores embeddings and efficiently finds vectors close to a query vector.
-
-This project uses **ChromaDB** with persistent storage in `vector_db/`.
-
-Each stored record contains:
-
-| Field | Example | Purpose |
-| --- | --- | --- |
-| ID | `chunk_12` | Unique record identifier |
-| Document | `Minimum attendance is 78%` | Original text returned to the chat prompt |
-| Embedding | `[0.12, -0.34, ...]` | Numerical representation used for search |
-| Metadata | `{"page": 1}` | Page information for citation |
-
-### Metadata
-
-**Metadata** is additional information that describes a document chunk.
-
-```python
-{"page": 1}
-```
-
-The page metadata is included by `index.py` and used by `chat.py` to format `[Page X]` citations.
-
-### Semantic search and similarity
-
-**Semantic search** finds information by meaning instead of exact keyword matching. It can match related concepts with different words.
-
-Example:
-
-```text
-PDF text: The assignment submission deadline is Sunday.
-Question: When should I submit my homework?
-```
-
-The words differ, but the concepts are related.
-
-**Similarity search** compares the question embedding with stored chunk embeddings and returns the closest matches.
-
-### Top-K retrieval
-
-**Top-K retrieval** returns the K most relevant records for a query.
-
-```python
-n_results=min(top_k, collection.count())
-```
-
-The project requests three passages by default:
-
-```python
-def find_relevant_chunks(collection, question, top_k=3):
-```
-
-If the database contains fewer than three chunks, the code requests the available count to avoid asking ChromaDB for too many results.
-
-## System architecture
-
-### Phase 1 — Indexing
-
-```mermaid
-flowchart TD
-    PDF["PDF: handbook.pdf"] --> Extract["Extract text and page numbers"]
-    Extract --> Chunk["Split text into chunks"]
-    Chunk --> Embed["Create chunk embeddings"]
-    Chunk --> Text["Keep original text"]
-    Chunk --> Page["Keep page metadata"]
-    Embed --> Chroma[("ChromaDB: vector_db")]
-    Text --> Chroma
-    Page --> Chroma
-```
-
-Indexing happens in `index.py`:
-
-1. `read_pdf()` extracts text and page numbers.
-2. `split_into_chunks()` creates overlapping chunks.
-3. `open_database()` opens or creates the persistent collection.
-4. `clear_old_chunks()` removes chunks from the previous PDF.
-5. `create_embedding()` calls EmbeddingGemma.
-6. `save_chunks()` stores IDs, text, embeddings and page metadata.
-
-Indexing does not train or update the language model.
-
-### Phase 2 — Retrieval and generation
-
-```mermaid
-flowchart TD
-    Question["User question"] --> QEmbed["Create question embedding"]
-    QEmbed --> Search["Search ChromaDB"]
-    Search --> TopK["Top 3 text chunks"]
-    TopK --> Context["Build context with page numbers"]
-    Question --> Prompt["Build augmented prompt"]
-    Context --> Prompt
-    Instructions["System instructions"] --> Prompt
-    Prompt --> LLM["Qwen3 1.7B"]
-    LLM --> Answer["Answer with page citation"]
-```
-
-Question answering happens in `chat.py`:
-
-1. `open_database()` opens the same collection used by `index.py`.
-2. `create_embedding()` embeds the question.
-3. `find_relevant_chunks()` performs semantic retrieval.
-4. Retrieved text is formatted with `[Page X]` markers.
-5. `ask_ai()` sends the context and question to Qwen3.
-6. The answer is printed in the terminal.
-
-### RAG versus fine-tuning
-
-| RAG | Fine-tuning |
-| --- | --- |
-| Retrieves external knowledge | Updates model parameters through training |
-| Requires no model retraining | Requires additional training data and computation |
-| A PDF can be replaced and re-indexed | New knowledge may require retraining |
-| Useful for document question answering | Useful for changing model behavior or capabilities |
-
-This project uses RAG, not fine-tuning.
-
-## Setup
-
-### 1. Install prerequisites
-
-Install:
-
-- [Python](https://www.python.org/downloads/)
-- [Ollama](https://ollama.com/download)
-
-Open Ollama after installation so the local model server is running.
-
-### 2. Open the project
-
-```bash
-cd rtc-chat-with-pdf
-code .
-```
-
-Run the following commands from the folder containing `index.py`, `chat.py` and `handbook.pdf`.
-
-### 3. Create a virtual environment
-
-**macOS/Linux**
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-**Windows Command Prompt**
-
-```bat
-py -m venv .venv
-.venv\Scripts\activate.bat
-```
-
-**Windows PowerShell**
-
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-When a new terminal is opened, activate the environment again.
-
-### 4. Install dependencies
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-You can recreate the environment manually with:
-
-```bash
-python -m pip install pypdf ollama chromadb
-```
-
-The pinned versions are recorded in `requirements.txt`.
-
-### 5. Download the models
-
-```bash
-ollama pull embeddinggemma
-ollama pull qwen3:1.7b
-ollama list
-```
-
-Both model names should appear in `ollama list`.
-
-## Run the application
-
-Place the PDF beside the Python files and name it `handbook.pdf`.
-
-### Build the vector database
-
-```bash
-python index.py
-```
-
-Expected behavior:
-
-- Text is extracted from every page.
-- Each page is divided into 280-character chunks.
-- Consecutive chunks overlap by 50 characters.
-- Embeddings are sent to ChromaDB.
-- The terminal prints `Indexed X/Y` for every saved chunk.
-- The process ends with `Done!`.
-
-Run `index.py` again after replacing or changing `handbook.pdf`. It clears old saved chunks before indexing the new document.
-
-### Start the chat
-
-```bash
-python chat.py
-```
-
-Enter questions at the prompt. Type `exit` to stop:
-
-```text
-Ask your PDF (type 'exit' to quit): What is the minimum attendance?
-Minimum attendance is 78%. [Page 1]
-
-Ask your PDF (type 'exit' to quit): exit
-```
-
-The application prints generated text; always verify important answers against the cited PDF page.
-
-## How the code works
-
-### PDF loading
-
-```python
-reader = PdfReader(pdf_path)
-```
-
-`PdfReader` loads the PDF. `reader.pages` contains the individual pages. For each page, `extract_text()` extracts text and a whitespace normalization step joins it into one clean line.
-
-### Chunking
-
-```python
-end = start + chunk_size
-chunks.append((page_num, text[start:end]))
-start = end - overlap
-```
-
-The overlap makes the next chunk start before the previous chunk ends:
-
-```text
-Chunk 1: characters 0–280
-Chunk 2: characters 230–510
-```
-
-The code processes every PDF page independently, so page metadata remains accurate.
-
-### Embedding generation
-
-```python
-ollama.embed(model="embeddinggemma", input=text).embeddings[0]
-```
-
-This call returns the numeric embedding for a chunk or question.
-
-### Persistent database
-
-```python
-chromadb.PersistentClient(path=db_path)
-client.get_or_create_collection(
-    name=collection_name,
-    embedding_function=None,
-)
-```
-
-`embedding_function=None` tells ChromaDB that the application provides embeddings explicitly instead of a ChromaDB embedding function.
+RAG has three main stages:
 
 ### Retrieval
 
-```python
-results = collection.query(
-    query_embeddings=[q_embedding],
-    n_results=min(top_k, collection.count()),
-)
-```
+Retrieval finds document information that is related to the question. In this project, the question and PDF chunks are converted into embeddings, and ChromaDB searches for the closest matching vectors.
 
-The question embedding is compared with stored embeddings. ChromaDB returns matching text and metadata.
+### Augmentation
 
-### Answer generation
+Augmentation adds retrieved information to the model prompt. The PDF text and page numbers become context for the question.
 
-The system prompt instructs Qwen3 to:
+### Generation
 
-- Use only the retrieved PDF text
-- Keep the answer short
-- Include `[Page X]`
-- Return a not-found response when the evidence is absent
+Generation asks the language model to produce an answer using the retrieved context.
 
-```python
-response = ollama.chat(
-    model="qwen3:1.7b",
-    think=False,
-    options={"temperature": 0},
-)
-```
+RAG gives an existing model access to relevant external information without retraining or changing the model's learned parameters.
 
-The prompt combines the retrieved context, original question and system instructions.
+RAG is useful for PDFs, websites, databases, company documents, college notes and technical documentation.
 
-## Practice questions
+## 6. Ollama
 
-Try these questions with the 10-page Road To Code practice handbook:
+Ollama is a local runtime for downloading and running AI models. It is not a language model itself.
 
-1. How does Engineering 2.0 unlock advanced tracks?
-2. What should I include when asking a mentor about a bug?
-3. Where can I revise Git after class?
-4. How can I turn a book title into a clickable link?
-5. My book cards touch each other. Should I change the padding or the outside spacing?
-6. What happens when I clear the book search field?
-7. Why does Python give me `"123"` when I add `"12"` and `"3"`?
-8. Which loop reads each PDF page once, and which keeps the chat running?
-9. How can a teammate review changes before merging?
-10. Which parts of the reading-list app handle the interface, server and database?
-11. What is the course fee at Road To Code?
+The Ollama application provides a local server that Python communicates with. It allows the project to use AI models without sending document content to a public API.
 
-<details>
-<summary><strong>Show expected answers and page numbers</strong></summary>
+This project uses two models:
 
-| # | Expected answer | Page |
-| --- | --- | --- |
-| 1 | Earn skill badges to unlock advanced tracks. | 1 |
-| 2 | Share a small example, input, expected result and actual result. | 2 |
-| 3 | Open the Git and GitHub section of Spaceship. | 3 |
-| 4 | Use an anchor element with the destination in `href`. | 4 |
-| 5 | Adjust margin or layout gap. Padding changes space inside a card. | 5 |
-| 6 | All ten titles become visible again. | 6 |
-| 7 | Both inputs are strings. Use `int()` for numeric addition. | 7 |
-| 8 | Use `for` for each PDF page and `while` for the chat loop. | 8 |
-| 9 | Open a pull request on GitHub. | 9 |
-| 10 | React handles the interface, Node.js the server and MongoDB storage. | 10 |
-| 11 | The handbook does not give a fee. | No supporting page |
-
-</details>
-
-## Testing and assignment
-
-Test these question categories:
-
-1. A direct question.
-2. A paraphrased question.
-3. A question that combines two facts.
-4. A question unrelated to the PDF.
-5. A question whose answer is split across adjacent chunks.
-
-Record:
-
-| Question | Retrieved pages | Generated answer | Source supported? |
-| --- | --- | --- | --- |
-
-Experiment by changing `top_k=3` to `top_k=1`, then compare a difficult question. Fewer chunks may reduce irrelevant context but can also omit necessary evidence.
-
-Project ideas:
-
-- Chat with a resume
-- Chat with college syllabus or exam notes
-- Chat with project documentation
-- Chat with placement guidelines
-- Chat with your own book or research notes
-
-## Troubleshooting
-
-| Problem | What to try |
+| Model | Work |
 | --- | --- |
-| `ollama` command is not found | Install or reopen Ollama, then reopen the terminal |
-| Python cannot connect to Ollama | Start Ollama and, if needed, run `ollama serve` in another terminal |
-| A model is missing | Run `ollama list`, then pull the missing model |
-| A package cannot be imported | Activate `.venv` and run `pip install -r requirements.txt` |
-| `handbook.pdf` is not found | Run the command from the project directory and check the filename |
-| The PDF has only images | Apply OCR to create a text-based PDF |
-| The app uses an older PDF | Run `python index.py` again after replacing `handbook.pdf` |
-| An answer appears unsupported | Check the retrieved PDF text and page before changing the prompt |
+| EmbeddingGemma | Converts PDF text and questions into embeddings |
+| Qwen3 1.7B | Generates the final answer |
 
-If evidence is missing, inspect document extraction and chunk boundaries. If evidence is present but the answer is wrong, inspect retrieval and prompt instructions.
+EmbeddingGemma and Qwen3 perform different tasks. The embedding model represents meaning as numbers, while the language model reads a prompt and generates natural-language text.
 
-## Module lecture notes
+Both models must be downloaded before they can be used. Ollama should remain open or available through its local server while the application runs.
 
-Detailed Hindi-English workshop notes are available in [MODULE_NOTES.md](MODULE_NOTES.md).
+## 7. PDF Loading and Text Extraction
 
-The module covers:
+PDF loading begins by opening handbook.pdf with PyPDF. The reader provides access to individual pages.
 
-- Session introduction and live demonstration
-- Hallucination, context and context windows
-- RAG retrieval, augmentation and generation
-- LLMs and Ollama
-- Chunking and chunk overlap
-- Vectors, dimensions and embeddings
-- ChromaDB and metadata
-- Semantic search and Top-K retrieval
-- Two-phase indexing and question-answer architecture
-- Current two-file implementation
-- Revision, RAG versus fine-tuning and assignment
+Text extraction reads the textual content of each page and also allows the application to keep the source page number. Page number metadata is important because it allows an answer to include a citation.
 
-## Security and privacy
+Extracted text should be normalized so repeated whitespace and line breaks do not create unnecessary formatting differences.
 
-- Do not upload private PDFs to public repositories.
-- Keep `vector_db/` private because it contains extracted document text.
-- Add `.venv/`, `__pycache__/` and `vector_db/` to `.gitignore`.
-- Verify answers for important or sensitive documents against the source pages.
+PDF text extraction works best when the PDF contains real text. If a PDF contains only photographs or scanned images, the text may not be available. Optical character recognition is required before that type of document can be indexed effectively.
 
-## Further reading
+## 8. Chunking
 
-- [Road To Code](https://roadtocode.org/)
-- [Spaceship Learning Platform](https://spaceship.roadtocode.org/)
-- [PyPDF documentation](https://pypdf.readthedocs.io/)
-- [Ollama documentation](https://docs.ollama.com/)
-- [ChromaDB documentation](https://docs.trychroma.com/)
+A chunk is a small section of document text. Chunking divides a large PDF into manageable pieces before embeddings are created.
+
+Chunking is necessary because:
+
+- Smaller passages are easier to retrieve precisely.
+- Each retrieval result can contain focused evidence.
+- Large documents may exceed the model context window.
+- Irrelevant text can be excluded from the final prompt.
+- Search operations can identify the section most related to a question.
+
+This project uses 280-character chunks. A 280-character limit does not split a page based on paragraphs or headings. It creates approximately fixed-size sections of text.
+
+## 9. Chunk Overlap
+
+Chunk overlap means that the end of one chunk also appears near the beginning of the next chunk.
+
+The project uses 50-character overlap. If the first chunk ends at character 280, the next chunk can begin at character 230. This creates a shared 50-character region.
+
+Overlap helps preserve context when a sentence or important phrase is divided at a chunk boundary.
+
+For example, the first chunk may end with the phrase Artificial Intelligence, and the next chunk may continue with using Python. If the overlap were not present, the idea might be split between chunks and become harder to understand or retrieve.
+
+Overlap is useful, but it does not guarantee that every important detail remains complete. Chunk size and overlap are configuration choices that affect retrieval quality.
+
+## 10. Vectors
+
+A vector is an ordered list of numbers. The number of values in a vector is called its dimension.
+
+A vector containing two values has two dimensions. A vector containing four values has four dimensions. Real embedding models may create vectors with hundreds or thousands of values.
+
+A vector is useful because it gives the computer a numerical representation of text. Once text has been converted into a vector, the computer can compare the vector with other vectors and estimate how similar their meanings are.
+
+The simplified numbers in an embedding example do not have to match real model output. They only illustrate that text is represented numerically.
+
+## 11. Embeddings
+
+An embedding is a vector that represents the meaning of text.
+
+Text with related meanings generally has embeddings that are close together. Text with unrelated meanings generally has embeddings that are farther apart.
+
+For example, a question about student attendance may have a vector that is close to a PDF passage containing a minimum attendance percentage. A question about sports may produce a vector that is farther away from that passage.
+
+The PDF chunks and user questions must use the same embedding model. If they use different models or incompatible representations, their vectors cannot be compared reliably.
+
+This project uses EmbeddingGemma to create embeddings for both chunks and questions.
+
+## 12. Vector Databases
+
+A vector database stores embeddings and efficiently finds vectors that are close to a query vector.
+
+This project uses ChromaDB as a persistent vector database. Persistent means that the stored data remains available after the Python application closes.
+
+ChromaDB stores these fields for each chunk:
+
+| Field | Purpose |
+| --- | --- |
+| ID | Uniquely identifies a chunk |
+| Document | Stores the original readable chunk text |
+| Embedding | Stores the numerical representation of the chunk |
+| Metadata | Stores additional information such as page number |
+
+Metadata is data that describes another piece of stored data. The page number is metadata in this project. It is used to add page citations to the answer.
+
+The database is stored in the vector_db directory. It contains extracted document text and should not be uploaded to a public repository.
+
+## 13. Similarity Search
+
+Similarity search compares a query embedding with stored chunk embeddings.
+
+The question is embedded using the same model used for document chunks. ChromaDB compares the question vector with each stored vector and returns the closest matches.
+
+Similarity is based on meaning rather than exact keyword matching. A question can use different words from the PDF while still having a similar meaning.
+
+For example, the PDF may state that the assignment submission deadline is Sunday. The question may ask when homework should be submitted. The words differ, but the concepts are related.
+
+Similarity search finds likely matches. It does not verify whether the retrieved passage contains the complete or correct answer.
+
+## 14. Semantic Search
+
+Semantic search retrieves information according to meaning instead of exact word matching.
+
+Keyword search looks for matching words or phrases. Semantic search converts both the question and document text into embeddings, then compares the embeddings.
+
+Semantic search can connect:
+
+- Homework and assignment.
+- Minimum attendance and attendance requirement.
+- Student records and book database records.
+- Submit changes and create a pull request.
+
+Semantic search is useful when the question is expressed differently from the source text. It can also retrieve incorrect passages when the wording or context is ambiguous.
+
+## 15. Top-K Retrieval
+
+Top-K retrieval asks the database to return the K records most similar to the question.
+
+The project uses three by default. The application asks for three relevant passages and combines them into the prompt context.
+
+If the database contains fewer than three chunks, the application requests the number of available records rather than a larger count.
+
+Top-K is a tradeoff:
+
+- A smaller K gives the model less text and may reduce unrelated context.
+- A smaller K may omit a fact needed to answer the question.
+- A larger K gives the model more evidence.
+- A larger K may include unrelated or contradictory passages.
+
+Top-K retrieval can select the closest vectors without ensuring that every selected chunk supports the answer.
+
+## 16. Indexing Phase
+
+The indexing phase prepares the PDF for retrieval and is handled by index.py.
+
+The indexing process is:
+
+1. Read the PDF.
+2. Extract text and page numbers.
+3. Divide each page into overlapping chunks.
+4. Create an embedding for every chunk.
+5. Open or create a persistent ChromaDB collection.
+6. Remove old chunk IDs from the collection.
+7. Save the new text, embeddings and page metadata.
+
+The old chunks are removed before new chunks are saved. This prevents text from an earlier PDF from remaining in the database when a new PDF replaces it.
+
+Indexing should be run once after setup and again after changing handbook.pdf.
+
+Indexing does not train or update Qwen3 or EmbeddingGemma. It only prepares data for retrieval.
+
+## 17. Text and Metadata in ChromaDB
+
+Each stored chunk includes both the original document text and its embedding.
+
+The original text is returned during retrieval and becomes part of the model prompt. The embedding is used to compare the chunk with a question. The metadata stores the source page number.
+
+This separation allows the application to:
+
+- Search numerically through embeddings.
+- Display readable source text to the model.
+- Cite the page containing the supporting passage.
+
+An embedding without the original text would be difficult to interpret and could not provide direct evidence. Metadata without page storage would make accurate citations difficult.
